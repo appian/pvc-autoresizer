@@ -21,6 +21,9 @@ var config struct {
 	watchInterval             time.Duration
 	prometheusURL             string
 	useK8sMetricsApi          bool
+	k8sMetricsQPS             float32
+	k8sMetricsBurst           int
+	k8sMetricsRequestTimeout  time.Duration
 	skipAnnotation            bool
 	development               bool
 	zapOpts                   zap.Options
@@ -59,6 +62,13 @@ func init() {
 	fs.DurationVar(&config.watchInterval, "interval", 1*time.Minute, "Interval to monitor pvc capacity.")
 	fs.StringVar(&config.prometheusURL, "prometheus-url", "", "Prometheus URL to query volume stats.")
 	fs.BoolVar(&config.useK8sMetricsApi, "use-k8s-metrics-api", false, "Use Kubernetes metrics API instead of Prometheus")
+	fs.Float32Var(&config.k8sMetricsQPS, "k8s-metrics-qps", 100,
+		"Client-side QPS limit for Kubernetes metrics API requests (node list and per-node kubelet metrics). "+
+			"0 uses the client-go default (5); a negative value disables client-side rate limiting.")
+	fs.IntVar(&config.k8sMetricsBurst, "k8s-metrics-burst", 200,
+		"Client-side burst limit for Kubernetes metrics API requests. 0 uses the client-go default (10).")
+	fs.DurationVar(&config.k8sMetricsRequestTimeout, "k8s-metrics-request-timeout", 10*time.Second,
+		"Timeout for each per-node kubelet metrics request, including time spent waiting on the rate limiter.")
 	fs.BoolVar(&config.skipAnnotation, "no-annotation-check", false, "Skip annotation check for StorageClass")
 	fs.BoolVar(&config.development, "development", false, "Use development logger config")
 	fs.BoolVar(&config.pvcMutatingWebhookEnabled, "pvc-mutating-webhook-enabled", true,

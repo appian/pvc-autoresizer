@@ -19,15 +19,25 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const nodeMetricsRequestTimeout = 10 * time.Second
-
 // NewK8sMetricsApiClient returns a new k8sMetricsApiClient client
-func NewK8sMetricsApiClient(log logr.Logger) (MetricsClient, error) {
-	return &k8sMetricsApiClient{log: log}, nil
+func NewK8sMetricsApiClient(
+	log logr.Logger, qps float32, burst int, requestTimeout time.Duration,
+) (MetricsClient, error) {
+	if requestTimeout <= 0 {
+		return nil, fmt.Errorf("k8s metrics request timeout must be positive, got %s", requestTimeout)
+	}
+	// Fail at startup rather than on every reconcile: client-go rejects this pair in NewForConfig.
+	if qps > 0 && burst <= 0 {
+		return nil, fmt.Errorf("k8s metrics burst must be positive when qps is positive, got %d", burst)
+	}
+	return &k8sMetricsApiClient{log: log, qps: qps, burst: burst, requestTimeout: requestTimeout}, nil
 }
 
 type k8sMetricsApiClient struct {
-	log logr.Logger
+	log            logr.Logger
+	qps            float32
+	burst          int
+	requestTimeout time.Duration
 }
 
 func (c *k8sMetricsApiClient) GetMetrics(ctx context.Context) (map[types.NamespacedName]*VolumeStats, error) {
@@ -37,6 +47,9 @@ func (c *k8sMetricsApiClient) GetMetrics(ctx context.Context) (map[types.Namespa
 		metrics.MetricsClientFailTotal.Increment()
 		return nil, err
 	}
+	// The node List and every per-node proxy GET share this one token bucket.
+	config.QPS = c.qps
+	config.Burst = c.burst
 
 	clientset, err := kubernetes.NewForConfig(config)
 	if err != nil {
@@ -59,7 +72,7 @@ func (c *k8sMetricsApiClient) GetMetrics(ctx context.Context) (map[types.Namespa
 		nodeNames = append(nodeNames, node.Name)
 	}
 
-	return gatherFromNodes(ctx, c.log, nodeNames, func(ctx context.Context, nodeName string) (map[types.NamespacedName]*VolumeStats, error) {
+	return gatherFromNodes(ctx, c.log, nodeNames, c.requestTimeout, func(ctx context.Context, nodeName string) (map[types.NamespacedName]*VolumeStats, error) {
 		return getPVCUsageFromK8sMetricsAPI(ctx, clientset, nodeName)
 	})
 }
@@ -70,6 +83,7 @@ func gatherFromNodes(
 	ctx context.Context,
 	log logr.Logger,
 	nodeNames []string,
+	requestTimeout time.Duration,
 	fetch func(ctx context.Context, nodeName string) (map[types.NamespacedName]*VolumeStats, error),
 ) (map[types.NamespacedName]*VolumeStats, error) {
 	pvcUsage := make(map[types.NamespacedName]*VolumeStats)
@@ -79,7 +93,7 @@ func gatherFromNodes(
 	var wg sync.WaitGroup
 	for _, nodeName := range nodeNames {
 		wg.Go(func() {
-			nodeCtx, cancel := context.WithTimeout(ctx, nodeMetricsRequestTimeout)
+			nodeCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 			defer cancel()
 			nodePVCUsage, err := fetch(nodeCtx, nodeName)
 			if err != nil {
