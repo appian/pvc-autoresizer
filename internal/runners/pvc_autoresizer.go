@@ -147,7 +147,7 @@ func (w *pvcAutoresizer) reconcileAnnotations(ctx context.Context, pvc *corev1.P
 	log := w.log.WithValues("namespace", pvc.Namespace, "name", pvc.Name)
 	log.V(logLevelDebug).Info("reconciling annotations")
 
-	if enabledAnnotation, ok := sts.Annotations[pvcautoresizer.AnnotationPatchingEnabled]; !ok || enabledAnnotation != "true" {
+	if enabledAnnotation, ok := sts.Annotations[pvcautoresizer.AnnotationPatchingEnabled]; !ok || enabledAnnotation != "true" { //nolint:goconst // a shared const would edit upstream lines and widen future rebase conflicts
 		if !ok {
 			log.V(logLevelDebug).Info("owner StatefulSet does not have annotation patching enabled")
 		} else {
