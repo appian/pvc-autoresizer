@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/types"
 )
+
+const testRequestTimeout = 10 * time.Second
 
 func TestGatherFromNodesAllSucceed(t *testing.T) {
 	pvcA := types.NamespacedName{Namespace: "ns", Name: "pvc-a"}
@@ -25,7 +28,7 @@ func TestGatherFromNodesAllSucceed(t *testing.T) {
 		}
 	}
 
-	got, err := gatherFromNodes(context.Background(), logr.Discard(), []string{"node-a", "node-b"}, fetch)
+	got, err := gatherFromNodes(context.Background(), logr.Discard(), []string{"node-a", "node-b"}, testRequestTimeout, fetch)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -44,7 +47,7 @@ func TestGatherFromNodesOneFails(t *testing.T) {
 		return map[types.NamespacedName]*VolumeStats{pvcA: {AvailableBytes: 1}}, nil
 	}
 
-	got, err := gatherFromNodes(context.Background(), logr.Discard(), []string{"node-good", "node-bad"}, fetch)
+	got, err := gatherFromNodes(context.Background(), logr.Discard(), []string{"node-good", "node-bad"}, testRequestTimeout, fetch)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -58,7 +61,7 @@ func TestGatherFromNodesAllFail(t *testing.T) {
 		return nil, errors.New("kubelet unreachable")
 	}
 
-	if _, err := gatherFromNodes(context.Background(), logr.Discard(), []string{"node-a", "node-b"}, fetch); err == nil {
+	if _, err := gatherFromNodes(context.Background(), logr.Discard(), []string{"node-a", "node-b"}, testRequestTimeout, fetch); err == nil {
 		t.Fatal("expected an error when every node fails, got nil")
 	}
 }
@@ -70,7 +73,24 @@ func TestGatherFromNodesContextCancelled(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := gatherFromNodes(ctx, logr.Discard(), []string{"node-a", "node-b"}, fetch); !errors.Is(err, context.Canceled) {
+	if _, err := gatherFromNodes(ctx, logr.Discard(), []string{"node-a", "node-b"}, testRequestTimeout, fetch); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context cancellation, got %v", err)
+	}
+}
+
+func TestGatherFromNodesAppliesRequestTimeout(t *testing.T) {
+	const timeout = 250 * time.Millisecond
+	fetch := func(ctx context.Context, _ string) (map[types.NamespacedName]*VolumeStats, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Error("expected a per-node deadline, got none")
+		} else if remaining := time.Until(deadline); remaining > timeout {
+			t.Errorf("expected per-node deadline within %s, got %s", timeout, remaining)
+		}
+		return nil, nil
+	}
+
+	if _, err := gatherFromNodes(context.Background(), logr.Discard(), []string{"node-a"}, timeout, fetch); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
